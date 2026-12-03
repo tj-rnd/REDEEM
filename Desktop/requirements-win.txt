@@ -1,0 +1,3 @@
+# Use Setup-REDEEM-Desktop.cmd from the repository root.
+# Optional BM4D is installed explicitly with --with-bm4d.
+-r ../requirements-win-pilot.txt

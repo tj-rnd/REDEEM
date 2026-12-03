@@ -1,0 +1,1 @@
+"""Standalone REDEEM desktop application."""

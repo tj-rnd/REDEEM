@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "redeem-mri-core"
+version = "1.0.0"
+description = "MRI reconstruction, normalization, denoising, and analysis for REDEEM"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY.md"]
+authors = [
+    { name = "Joseba Alonso", email = "joseba.alonso@i3m.upv.es" },
+    { name = "Teresa Guallart-Naval" },
+]
+requires-python = ">=3.12"
+dependencies = ["numpy>=1.26.4,<3"]
+
+[project.optional-dependencies]
+b0 = ["scipy==1.13.1"]
+test = ["pytest==9.2.0"]
+mrd = ["mrd-python==2.2.1", "ismrmrd==1.15.0", "h5py==3.16.0", "pillow==13.0.0"]
+pocs = ["scipy==1.13.1"]
+normalization = ["scipy==1.13.1"]
+bm4d = ["bm4d==4.2.5", "PyWavelets==1.10.0"]
+gradient = ["finufft==2.4.1"]
+
+[tool.hatch.build]
+exclude = ["/src/redeem/gui", "/src/redeem/resource_gui"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/redeem"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"docs" = "redeem/docs"
+"examples" = "redeem/examples"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/redeem", "docs", "examples", "tests", "pyproject.toml", "README.md", "LICENSE", "THIRD-PARTY.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib -p no:cacheprovider"
