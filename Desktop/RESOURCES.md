@@ -69,11 +69,19 @@ If you have a GPU workstation and want to set up the public SNRAware package you
 
 Finding the installation reads settings from the selected computer over SSH. OpenSSH must already trust that computer’s host key.
 
+## Find BART on an SSH computer
+
+1. In **Compute resources**, select a saved SSH computer and choose **Add tool → BART**. You can also **Edit** a saved SSH BART tool. Select your saved SSH sign-in, then click **Find installed BART**.
+2. REDEEM checks the remote SSH search path and common locations under your remote home directory for a compatible BART executable. If it finds several, choose the one you want. If BART is in a different location, open **Show advanced settings**, enter its build folder or installation prefix in **Installation folder (optional)** and try again. You can also enter the executable path directly.
+3. Review the executable and remote work folder. Discovery suggests a per-user work folder when the field is still at its default and keeps your edited work folder and GPU choice. Use the reported NVIDIA GPU indices as a guide, or leave the GPU index blank for CPU. Choose **Save**, then select the saved tool and click **Check access**.
+
+BART must already be installed on the selected computer. Discovery uses your existing SSH sign-in and trusted host key.
+
 ## Advanced setup
 
 1. To add a computer or service, choose **Add resource**. Select **SSH computer** for a remote workstation, **Tyger service** for a Tyger deployment, or **BART on this computer** for a native or WSL BART installation. For an SSH computer, the hostname is used when the name is left blank.
 2. Select that resource and choose **Add tool**. Add BART or SNRAware under the same SSH computer. REDEEM can reuse a saved sign-in for another tool on that computer. SSH agent sign-in needs the remote username. To use a particular key, choose the corresponding private key file. Tyger uses the current Tyger CLI sign-in.
-3. Enter the values from the tool installation or deployment and select **Save**. For remote BART, enter the executable and dedicated work folder. Set a GPU index for GPU use, or leave it blank for CPU. For SNRAware over SSH, use **Find installed SNRAware** to fill the deployed launcher, source folder and Git commit, and the matching model file and SHA-256. For Tyger, use the deployment's container image, model path and SHA-256, and Python path. Expand **Show advanced settings** to change execution defaults or local work locations. Use the connection and tool settings supplied by your deployment.
+3. Enter the values from the tool installation or deployment and select **Save**. For remote BART, use [Find installed BART](#find-bart-on-an-ssh-computer) or enter the executable and dedicated work folder yourself. For SNRAware over SSH, use **Find installed SNRAware** to fill the deployed launcher, source folder and Git commit, and the matching model file and SHA-256. For Tyger, use the deployment's container image, model path and SHA-256, and Python path. Expand **Show advanced settings** to change execution defaults or local work locations. Use the connection and tool settings supplied by your deployment.
 4. Select a saved tool and click **Check access**. The check runs in the background and can be canceled. It checks access and relevant prerequisites, without starting a reconstruction or denoising job.
 5. Open **Method & params** in RE or DE to see the enabled, compatible tools from the saved catalogue. Use **Edit** to change or disable a local resource or tool. Shared definitions are read-only. **Reload** refreshes settings saved in another window. **Help** opens a short setup guide.
 

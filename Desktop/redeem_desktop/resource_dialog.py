@@ -416,8 +416,8 @@ class ResourceManager(QDialog):
                            "REDEEM fills in the launcher, source revision, model path and checksum.")
             if original is None:
                 self._offer_saved_snraware(dialog, resource)
-        elif kind.startswith("ssh"):
-            dialog.message("Enter the installed tool’s paths on the remote computer. Use an SSH key or your SSH agent.")
+        elif kind == "ssh_bart":
+            dialog.message("Choose the SSH sign-in for this computer and find BART, or enter its remote executable path.")
         elif kind == "tyger":
             dialog.message("Use your existing Tyger CLI sign-in. Obtain the container and model details from your deployment.")
         else:
@@ -445,6 +445,11 @@ class ResourceManager(QDialog):
         login, username, key_file = self._login_fields(dialog, resource, kind, original)
         if kind == "ssh_snraware":
             advanced.append(self._add_snraware_discovery(dialog, resource, fields, login, username, key_file))
+        elif kind == "ssh_bart":
+            default_work = draft["runtime"]["remote_root"] if original is None else None
+            advanced.append(self._add_bart_discovery(
+                dialog, resource, fields, login, username, key_file, default_work=default_work,
+            ))
         if advanced:
             more = QCheckBox("Show advanced settings")
             def set_advanced(visible):
@@ -486,6 +491,96 @@ class ResourceManager(QDialog):
                 dialog.reject()
 
         reuse.clicked.connect(select)
+
+    def _add_bart_discovery(self, dialog, resource, fields, login, username, key_file, *, default_work):
+        from .bart_discovery import discover_ssh_bart
+
+        find = QPushButton("Find installed BART")
+        find.setAutoDefault(False)
+        dialog.form.addRow(find)
+        status = dialog.message("Search the remote PATH and common installation folders.")
+        folder = dialog.text("Installation folder (optional)")
+        folder.setPlaceholderText("Remote path, for example ~/bart")
+        executable = fields["runtime.executable"]
+        work = fields["runtime.remote_root"]
+        cancel = Event()
+        timer = QTimer(dialog)
+        timer.setInterval(100)
+        future = None
+        filled = []
+
+        def update_save():
+            dialog.save_button.setEnabled(bool(executable.text().strip()) and not timer.isActive())
+
+        executable.textChanged.connect(update_save)
+        update_save()
+
+        def apply(field, value):
+            filled.append((field, field.text(), value))
+            field.setText(value)
+
+        def clear_detection():
+            for field, before, value in filled:
+                if field.text() == value:
+                    field.setText(before)
+            if filled:
+                filled.clear()
+                status.setText("Search for BART with the selected sign-in.")
+
+        login.currentIndexChanged.connect(clear_detection)
+        for widget in (username, key_file, folder):
+            widget.textChanged.connect(clear_detection)
+
+        def finish():
+            if not future.done():
+                return
+            timer.stop()
+            dialog.form.parentWidget().setEnabled(True)
+            update_save()
+            try:
+                found = future.result()
+            except (OSError, ValueError) as error:
+                status.setText(str(error))
+                return
+
+            choice = found.executables[0]
+            if len(found.executables) > 1:
+                choice, accepted = QInputDialog.getItem(
+                    dialog, "Installed BART executables", "Choose the BART executable.",
+                    list(found.executables), editable=False,
+                )
+                if not accepted:
+                    status.setText("Choose a BART executable or enter its installation folder.")
+                    return
+            apply(executable, choice)
+            if found.remote_root and default_work is not None and work.text().strip() in ("", default_work):
+                apply(work, found.remote_root)
+            message = "Found BART. Review the work folder and GPU before saving."
+            if found.gpu_indices:
+                indices = ", ".join(map(str, found.gpu_indices))
+                message += f" The server reports GPU indices {indices}. Choose your assigned GPU or leave it blank for CPU."
+            status.setText(message)
+
+        def start():
+            nonlocal future
+            clear_detection()
+            auth = self._tool_auth(resource, "ssh_bart", login, username, key_file)
+            if auth is None:
+                auth = self.editor.get(("auth", login.currentData()))
+            if not auth.get("username"):
+                status.setText("Choose a saved sign-in or enter your SSH username.")
+                return
+            status.setText("Looking for BART on the SSH computer…")
+            dialog.form.parentWidget().setEnabled(False)
+            dialog.save_button.setEnabled(False)
+            future = self.worker.submit(discover_ssh_bart, resource, auth, folder=folder.text().strip(), cancel=cancel)
+            timer.start()
+
+        find.clicked.connect(start)
+        timer.timeout.connect(finish)
+        dialog.finished.connect(cancel.set)
+        dialog.finished.connect(timer.stop)
+        return folder
 
     def _add_snraware_discovery(self, dialog, resource, fields, login, username, key_file):
         from .snraware_discovery import discover_ssh_snraware
