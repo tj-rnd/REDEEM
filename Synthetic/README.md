@@ -1,5 +1,7 @@
 # Synthetic Desktop exercise
 
+From the repository or extracted ZIP, run `QA\Make-Synthetic-Data.cmd Synthetic-test` after installing the QA setup. Use the resulting folder for the exercise below.
+
 These files were generated from a seeded mathematical phantom, analytic toy fields, and synthetic MAT fixtures. They contain no scans of people or measured scanner settings. Copy this folder before trying adjacent image saves.
 
 1. In **RE**, open `Full/scan.h5` and run FFT. A small elliptical phantom with an insert should appear. **RE** saves `reconstructed.h5`. For **DE**, link the RE image, choose BM4D and **Automatic** normalization if you installed the optional dependency, then run DE and inspect both QC views. The phantom includes flagged synthetic noise readouts.
@@ -12,4 +14,3 @@ These files were generated from a seeded mathematical phantom, analytic toy fiel
 7. In **DE**, open the same `synthetic_sets.mrd` as an input image and select **ADC map**. It contains a stored synthetic gradient in mm²/s with one missing voxel. View the map in the input tile. REDEEM disables denoising for this quantitative image.
 
 Compare the SHA-256 of each original scan before and after the exercise to verify its bytes were preserved. Outputs, validity and coverage exercise software behavior on synthetic data.
-

@@ -17,12 +17,15 @@ from .workspace import _file_digest
 
 FIELDS = ("seqName nScans nPoints fov dfov axesOrientation mask2D kSpace3Draw kSpace3D "
           "sampledPreDfov sampledCartesian image3D bw_MHz larmorFreq repetitionTime echoSpacing "
-          "etl data_noise nNoise").split()
+          "etl").split()
 RARE_LAYOUTS = {"RARE": ("dataFull", "bw"), "RarePyPulseq": ("data_full", "bw_MHz")}
 RARE_FIELDS = ("seqName nScans nPoints fov dfov axesOrientation kSpace3D image3D sampledCartesian "
                "sampling_period_us larmorFreq repetitionTime echoSpacing etl data_noise").split()
-PYPULSEQ_BATCH_FIELDS = ("add_rd_points", "n_readouts", "nNoise", "data_decimated",
-                         "data_dummy", "data_signal", "sweepOrder")
+PYPULSEQ_IMAGING_FIELDS = ("add_rd_points", "n_readouts", "data_decimated",
+                           "data_dummy", "data_signal", "sweepOrder")
+PYPULSEQ_BATCH_FIELDS = (*PYPULSEQ_IMAGING_FIELDS, "nNoise")
+PYPULSEQ_PADDED_NOISE_FIELDS = ("addRdPoints", "n_readouts", "data_decimated",
+                                "data_dummy", "data_signal", "sweepOrder")
 ACQUISITION_KINDS = ("stir", "rare")
 
 
@@ -57,7 +60,7 @@ def inspect_mat(path):
             raw_name, bandwidth_name = layout
             required = {raw_name, bandwidth_name, "kSpace3D", "sampledCartesian", "image3D"}
             if is_poisson_rare(sequence):
-                required.update({"mask", *PYPULSEQ_BATCH_FIELDS})
+                required.update({"mask", *PYPULSEQ_IMAGING_FIELDS})
             if required <= fields.keys():
                 return "rare", f"{sequence} · {' × '.join(map(str, fields['kSpace3D']))} (slice × phase × readout)"
     if "mapList" in fields and fields["mapList"][-1] == 4:
@@ -82,9 +85,38 @@ def _cartesian_axes(table, shape, encoding_fov):
     return coords
 
 
+def _noise_count(value):
+    count = np.asarray(value)
+    if count.size != 1 or count.dtype.kind not in "iuf":
+        return None
+    count = count.item()
+    return int(count) if np.isfinite(count) and count >= 0 and count == int(count) else None
+
+
+def _readout_noise_for_mrd(noise, nx):
+    if noise.ndim != 2 or noise.shape[1] != nx or not np.iscomplexobj(noise):
+        raise ValueError("Noise needs complex readouts of the same length as imaging.")
+    with np.errstate(over="ignore", invalid="ignore"):
+        stored = noise.astype(np.complex64)
+    if not np.isfinite(stored).all():
+        raise ValueError("Noise readouts contain nonfinite or out-of-range values.")
+    return stored
+
+
+def _stir_noise(mat, nx):
+    noise = np.asarray(mat.get("data_noise", []))
+    count = _noise_count(mat.get("nNoise"))
+    if not noise.size and ("nNoise" not in mat or count == 0):
+        return np.empty((0, nx), dtype=np.complex64), {}
+    noise = np.atleast_2d(noise)
+    if noise.shape[0] != count or not noise.size:
+        raise ValueError("The embedded STIRLLR noise readouts disagree with the saved noise count.")
+    return noise, {"noise_source": "MAT data_noise; calibration preprocessing not established"}
+
+
 def read_stir(path):
     digest = _file_digest(path)
-    mat = loadmat(path, variable_names=FIELDS, squeeze_me=True)
+    mat = loadmat(path, variable_names=[*FIELDS, "data_noise", "nNoise"], squeeze_me=True)
     missing = [name for name in FIELDS if name not in mat]
     if missing:
         raise ValueError(f"STIRLLR export is missing {', '.join(missing)}.")
@@ -129,11 +161,12 @@ def read_stir(path):
     _near(raw[mask] * np.exp(1j * radians), data[mask],
           "The stored FoV shift does not reproduce the measured samples. Check the export version.")
 
-    noise = mat["data_noise"]
-    if noise.ndim == 1:
-        noise = noise[None, :]
-    if noise.shape != (int(mat["nNoise"]), nx) or not np.iscomplexobj(noise) or not np.isfinite(noise).all():
-        raise ValueError("The embedded noise readouts are inconsistent with the export.")
+    try:
+        noise, noise_info = _stir_noise(mat, nx)
+        noise = _readout_noise_for_mrd(noise, nx)
+    except ValueError as error:
+        noise = np.empty((0, nx), dtype=np.complex64)
+        noise_info = {"noise_omission_reason": str(error)}
     numeric = {name: float(mat[name]) for name in ("bw_MHz", "larmorFreq", "repetitionTime", "echoSpacing", "etl")}
     if not all(np.isfinite(value) and value > 0 for value in numeric.values()):
         raise ValueError("The acquisition timing, bandwidth and frequency fields must be positive.")
@@ -146,32 +179,38 @@ def read_stir(path):
         "stored_fov_shift_mm": shift.astype(float).tolist(), "dwell_us": 1 / numeric["bw_MHz"],
         "frequency_hz": round(numeric["larmorFreq"] * 1e6), "tr_ms": numeric["repetitionTime"],
         "echo_spacing_ms": numeric["echoSpacing"], "echo_train": int(numeric["etl"]),
-        "noise_readouts": len(noise), "noise_source": "MAT data_noise; calibration preprocessing not established",
+        "noise_readouts": len(noise), "noise_source": None, **noise_info,
         "trajectory": "Original storage order and acquired mask; coordinate vectors in cycles/m",
         "em_registration": "Not established",
     }
     return Acquisition(data, mask, noise, coords, image, info)
 
 
-def _pypulseq_batch_readouts(mat, width, repeats):
+def _pypulseq_batch_readouts(mat, width, repeats, *, imaging_rows=None):
     sizes = mat["n_readouts"].ravel()
     decimated = mat["data_decimated"].ravel()
-    if (width <= 0 or not len(sizes) or not np.isfinite(sizes).all()
+    if (width <= 0 or not len(sizes) or sizes.dtype.kind not in "iuf" or not np.isfinite(sizes).all()
             or np.any(sizes <= 0) or np.any(sizes % width) or sizes.sum() * repeats != len(decimated)):
         raise ValueError("The saved RARE readout counts disagree with the ADC batch layout.")
-    first_noise = mat["nNoise"].item()
-    if not np.isfinite(first_noise) or first_noise < 0 or first_noise != int(first_noise):
-        raise ValueError("The saved RARE noise count disagrees with the ADC batch layout.")
-    dummy, remainder = divmod(mat["data_dummy"].size, len(sizes) * repeats * width)
+    spans = sizes.astype(np.int64) // width
+    dummy, remainder = divmod(mat["data_dummy"].size, len(spans) * repeats * width)
     if remainder:
         raise ValueError("The saved RARE dummy readouts disagree with the batch layout.")
+    if imaging_rows is None:
+        first_noise = _noise_count(mat["nNoise"])
+        if first_noise is None:
+            raise ValueError("The saved RARE noise count disagrees with the ADC batch layout.")
+    else:
+        # In a Poisson export, the explicit mask supplies the imaging rows per
+        # repeat. The first prefix accounts for the rows after the dummy
+        # readouts and the documented single noise readout in each later batch.
+        first_noise = int(spans.sum()) - imaging_rows - dummy * len(spans) - (len(spans) - 1)
     decimated = decimated.reshape(-1, width)
     batches = [[] for _ in range(repeats)]
     recorded_noise, recorded_imaging = [], []
     offset = 0
-    for batch, size in enumerate(sizes):
-        span = int(size) // width
-        count = int(first_noise) if batch == 0 else 1
+    for batch, span in enumerate(spans):
+        count = first_noise if batch == 0 else 1
         if not 0 <= count <= span - dummy:
             raise ValueError("The saved RARE readout counts disagree with the batch layout.")
         for chunks in batches:
@@ -182,32 +221,80 @@ def _pypulseq_batch_readouts(mat, width, repeats):
             offset += span
     if not np.array_equal(np.concatenate(recorded_imaging).ravel(), mat["data_signal"].ravel()):
         raise ValueError("The saved RARE imaging windows cannot be matched to the ADC batches.")
-    return np.concatenate(recorded_noise), np.stack([np.concatenate(chunks) for chunks in batches])
+    return np.concatenate(recorded_noise), np.stack([np.concatenate(chunks) for chunks in batches]), first_noise
 
 
 def _pypulseq_noise_crop(mat, raw, noise):
     """Recover the actual imaging crop from the reordered scanner readouts."""
     if not set(PYPULSEQ_BATCH_FIELDS) <= mat.keys():
         return noise, None
-    repeats, partitions, phases, nx = raw.shape
-    extra = int(mat["add_rd_points"].item())
-    width = nx + 2 * extra
-    sweep = mat["sweepOrder"].ravel()
-    if extra < 0 or not np.array_equal(np.sort(sweep), np.arange(phases)):
+    repeats, _, _, nx = raw.shape
+    extra = _noise_count(mat["add_rd_points"])
+    if extra is None:
         raise ValueError("The saved RARE batch readouts cannot establish the imaging crop.")
-    windows, scans = _pypulseq_batch_readouts(mat, width, repeats)
+    width = nx + 2 * extra
+    windows, scans, _ = _pypulseq_batch_readouts(mat, width, repeats)
     if not np.array_equal(windows[:, extra:extra + nx], noise):
         raise ValueError("The saved RARE noise windows cannot be matched to the ADC batches.")
+    crop = _pypulseq_imaging_crop(mat, raw, scans, extra)
+    return windows[:, crop:crop + nx], crop
+
+
+def _pypulseq_imaging_crop(mat, raw, scans, extra):
+    """Match the entire complex imaging table to one crop of the ADC windows."""
+    repeats, partitions, phases, nx = raw.shape
+    width = nx + 2 * extra
+    sweep = mat["sweepOrder"].ravel()
+    if (extra < 0 or not np.array_equal(np.sort(sweep), np.arange(phases))
+            or scans.shape != (repeats, partitions * phases, width)):
+        raise ValueError("The saved RARE batch readouts cannot establish the imaging crop.")
     reordered = scans.reshape(repeats, partitions, phases, width)[:, :, np.argsort(sweep)]
-    # Use the strongest saved sample to locate candidate offsets, then check every row.
+    # Locate candidate offsets from the strongest saved sample, then check every row.
     i, z, y, x = np.unravel_index(np.abs(raw).argmax(), raw.shape)
     candidates = np.flatnonzero(reordered[i, z, y, x:x + 2 * extra + 1] == raw[i, z, y, x])
     matches = [int(start) for start in candidates
                if np.array_equal(reordered[..., start:start + nx], raw)]
     if len(matches) != 1:
         raise ValueError("The RARE imaging crop could not be identified uniquely from the saved readouts.")
-    crop = matches[0]
-    return windows[:, crop:crop + nx], crop
+    return matches[0]
+
+
+def _pypulseq_padded_imaging_crop(mat, raw):
+    """Verify legacy ADC imaging and identify its crop independently of noise."""
+    repeats, partitions, phases, nx = raw.shape
+    extra = _noise_count(mat["addRdPoints"])
+    if extra is None:
+        raise ValueError("The saved legacy RARE readout padding is invalid.")
+    width = nx + 2 * extra
+    sizes = mat["n_readouts"].ravel()
+    blocks = len(sizes) * repeats
+    if (not blocks or sizes.dtype.kind not in "iuf" or not np.isfinite(sizes).all()
+            or np.any(sizes <= 0) or np.any(sizes % width) or sizes.sum() != partitions * phases * width):
+        raise ValueError("The saved legacy RARE readout counts disagree with the ADC batch layout.")
+    dummy, remainder = divmod(mat["data_dummy"].size, blocks * width)
+    decimated = mat["data_decimated"].ravel()
+    if remainder or decimated.size != (partitions * phases * repeats + blocks * (1 + dummy)) * width:
+        raise ValueError("The saved legacy RARE dummy readouts disagree with the batch layout.")
+
+    decimated = decimated.reshape(-1, width)
+    batches = [[] for _ in range(repeats)]
+    recorded_noise, recorded_dummy, recorded_imaging = [], [], []
+    offset = 0
+    for size in sizes:
+        span = int(size) // width + 1 + dummy
+        for chunks in batches:
+            recorded_noise.append(decimated[offset])
+            recorded_dummy.append(decimated[offset + 1:offset + 1 + dummy])
+            signals = decimated[offset + 1 + dummy:offset + span]
+            recorded_imaging.append(signals)
+            chunks.append(signals)
+            offset += span
+    windows = np.stack(recorded_noise)
+    if (not np.array_equal(np.concatenate(recorded_dummy).ravel(), mat["data_dummy"].ravel())
+            or not np.array_equal(np.concatenate(recorded_imaging).ravel(), mat["data_signal"].ravel())):
+        raise ValueError("The saved legacy RARE dummy and imaging readouts disagree with the ADC batches.")
+    scans = np.stack([np.concatenate(chunks) for chunks in batches])
+    return windows, _pypulseq_imaging_crop(mat, raw, scans, extra)
 
 
 def _poisson_readouts(mat, data, raw, repeats):
@@ -224,11 +311,7 @@ def _poisson_readouts(mat, data, raw, repeats):
     width = nx + 2 * extra
     if raw.shape != (nz, ny, width) or np.any(raw[~measured]) or np.any(data[~measured]):
         raise ValueError("Choose a zero-filled Poisson export with raw and cropped readouts on the saved mask.")
-    windows, scans = _pypulseq_batch_readouts(mat, width, repeats)
-    if not np.iscomplexobj(windows) or not np.isfinite(windows).all():
-        raise ValueError("The embedded Poisson noise readouts must contain finite complex values.")
-    if "data_noise" in mat and not np.array_equal(windows[:, extra:extra + nx], mat["data_noise"]):
-        raise ValueError("The saved Poisson noise windows cannot be matched to the ADC batches.")
+    windows, scans, first_noise = _pypulseq_batch_readouts(mat, width, repeats, imaging_rows=int(measured.sum()))
 
     # Each partition stores a permutation of its own acquired phase lines, in
     # ascending mask order after sorting. Entire partitions may be absent.
@@ -255,7 +338,20 @@ def _poisson_readouts(mat, data, raw, repeats):
     if len(matches) != 1:
         raise ValueError("The Poisson imaging crop could not be identified uniquely from the saved readouts.")
     crop = matches[0]
-    return measured, raw[..., crop:crop + nx], windows[:, crop:crop + nx], crop
+    return measured, raw[..., crop:crop + nx], windows, first_noise, crop
+
+
+def _poisson_noise(mat, windows, first_noise, crop, nx):
+    extra = (windows.shape[1] - nx) // 2
+    if not np.iscomplexobj(windows) or not np.isfinite(windows).all():
+        raise ValueError("The embedded Poisson noise readouts must contain finite complex values.")
+    if (len(windows) or "nNoise" in mat) and _noise_count(mat.get("nNoise")) != first_noise:
+        raise ValueError("The saved Poisson noise count disagrees with the verified ADC batch layout.")
+    side_table = mat.get("data_noise")
+    if (side_table is not None and (len(windows) or side_table.size)
+            and not np.array_equal(windows[:, extra:extra + nx], side_table)):
+        raise ValueError("The saved Poisson noise windows cannot be matched to the ADC batches.")
+    return windows[:, crop:crop + nx]
 
 
 def _verify_fov_shift(raw, final, coords, axes, stored_mm):
@@ -288,7 +384,7 @@ def _verify_fov_shift(raw, final, coords, axes, stored_mm):
 
 def read_rare(path):
     source_digest = _file_digest(path)
-    names = [*RARE_FIELDS, *PYPULSEQ_BATCH_FIELDS, "mask",
+    names = [*RARE_FIELDS, *PYPULSEQ_BATCH_FIELDS, *PYPULSEQ_PADDED_NOISE_FIELDS, "mask",
              *(field for layout in RARE_LAYOUTS.values() for field in layout)]
     mat = loadmat(path, variable_names=names, squeeze_me=False)
     sequence = np.asarray(mat.get("seqName", "")).item()
@@ -300,7 +396,7 @@ def read_rare(path):
     optional = {"sampling_period_us", "data_noise"}
     required = (set(RARE_FIELDS) - optional) | {raw_name, bandwidth_name}
     if poisson:
-        required.update({"mask", *PYPULSEQ_BATCH_FIELDS})
+        required.update({"mask", *PYPULSEQ_IMAGING_FIELDS})
     missing = required - mat.keys()
     if missing:
         raise ValueError(f"RARE export is missing {', '.join(sorted(missing))}.")
@@ -317,7 +413,7 @@ def read_rare(path):
         raise ValueError("RARE needs a positive number of acquisition repeats.")
     scans = int(scans)
     if poisson:
-        measured, unshifted, poisson_noise, crop = _poisson_readouts(mat, data, raw, scans)
+        measured, unshifted, poisson_windows, first_noise, crop = _poisson_readouts(mat, data, raw, scans)
         measured_data = data
     else:
         if (raw.ndim != 4 or raw.shape[0] != scans
@@ -361,35 +457,59 @@ def read_rare(path):
 
     noise = np.empty((0, nx), dtype=np.complex64)
     noise_info = {}
-    if poisson:
-        # The Poisson export uses a positive phase ramp in dfov convention.
-        verified_shift = _verify_fov_shift(unshifted, measured_data, coords, axes, -shift)
-        if verified_shift is None:
-            raise ValueError("The Poisson FoV phase ramp does not reproduce the saved k-space.")
-        scale = 1 / np.sqrt(scans)
-        noise = poisson_noise * np.exp(-2j * np.pi * coords[0] * verified_shift[axes[0]] / 1000) * scale
-        noise_info.update(imaging_noise_crop_zero_based=crop, noise_amplitude_multiplier=float(scale))
-    elif sequence == "RarePyPulseq" and "data_noise" in mat and mat["data_noise"].size:
-        noise = mat["data_noise"]
-        if (noise.ndim != 2 or noise.shape[-1] != nx or not np.iscomplexobj(noise)
-                or not np.isfinite(noise).all()):
-            raise ValueError("The RARE noise readouts do not match the cropped imaging readout.")
-        scale = 1 / np.sqrt(scans)
-        if scans > 1:
-            noise, crop = _pypulseq_noise_crop(mat, raw, noise)
-            radians = 2 * np.pi * (table[:acquired_partitions, ..., :3].real @ (shift[axes] / 1000))
-            for sign in (1, -1, 0):
-                if np.allclose(unshifted * np.exp(1j * sign * radians), measured_data,
-                               rtol=2e-10, atol=2e-12 * np.max(np.abs(measured_data))):
-                    break
-            else:
-                raise ValueError("Cannot match noise to the FoV phase of the averaged RARE image.")
-            noise = noise * np.exp(2j * np.pi * sign * coords[0] * shift[axes[0]] / 1000) * scale
-            noise_info["imaging_noise_crop_zero_based"] = crop
-            noise_info["noise_readout_fov_phase_sign"] = sign
-        noise_info["noise_amplitude_multiplier"] = float(scale)
-    if not poisson:
-        verified_shift = _verify_fov_shift(unshifted, measured_data, coords, axes, shift)
+    # The Poisson export uses a positive phase ramp in dfov convention.
+    verified_shift = _verify_fov_shift(unshifted, measured_data, coords, axes, -shift if poisson else shift)
+    if poisson and verified_shift is None:
+        raise ValueError("The Poisson FoV phase ramp does not reproduce the saved k-space.")
+
+    padded_windows = None
+    # Identify the legacy ADC layout independently of the optional side table.
+    if (sequence == "RarePyPulseq" and set(PYPULSEQ_PADDED_NOISE_FIELDS) <= mat.keys()
+            and not set(PYPULSEQ_BATCH_FIELDS) <= mat.keys()):
+        padded_windows, crop = _pypulseq_padded_imaging_crop(mat, raw)
+
+    scale = 1 / np.sqrt(scans)
+    try:
+        if poisson:
+            noise = _poisson_noise(mat, poisson_windows, first_noise, crop, nx)
+            noise = noise * np.exp(-2j * np.pi * coords[0] * verified_shift[axes[0]] / 1000) * scale
+            if len(noise):
+                noise_info.update(imaging_noise_crop_zero_based=crop, noise_amplitude_multiplier=float(scale),
+                                  noise_source="ADC batch noise matched to the imaging crop")
+        elif "data_noise" in mat and mat["data_noise"].size:
+            if sequence != "RarePyPulseq":
+                raise ValueError("This RARE export does not establish how to match its noise to imaging.")
+            noise = mat["data_noise"]
+            if noise.ndim != 2 or not np.iscomplexobj(noise) or not np.isfinite(noise).all():
+                raise ValueError("The RARE noise readouts do not match the cropped imaging readout.")
+            noise_info["noise_source"] = "Exported cropped noise readouts"
+            if padded_windows is not None:
+                if not np.array_equal(padded_windows.ravel(), noise.ravel()):
+                    raise ValueError("The saved legacy RARE noise windows cannot be matched to the ADC batches.")
+                if verified_shift is None:
+                    raise ValueError("Cannot match legacy RARE noise to the FoV phase of the saved image.")
+                noise = padded_windows[:, crop:crop + nx]
+                noise = noise * np.exp(-2j * np.pi * coords[0] * verified_shift[axes[0]] / 1000) * scale
+                noise_info.update(imaging_noise_crop_zero_based=crop,
+                                  noise_source="ADC batch noise matched to the imaging crop")
+            elif noise.shape[-1] != nx:
+                raise ValueError("The RARE noise readouts do not match the cropped imaging readout.")
+            elif scans > 1:
+                noise, crop = _pypulseq_noise_crop(mat, raw, noise)
+                radians = 2 * np.pi * (table[:acquired_partitions, ..., :3].real @ (shift[axes] / 1000))
+                for sign in (1, -1, 0):
+                    if np.allclose(unshifted * np.exp(1j * sign * radians), measured_data,
+                                   rtol=2e-10, atol=2e-12 * np.max(np.abs(measured_data))):
+                        break
+                else:
+                    raise ValueError("Cannot match noise to the FoV phase of the averaged RARE image.")
+                noise = noise * np.exp(2j * np.pi * sign * coords[0] * shift[axes[0]] / 1000) * scale
+                noise_info.update(imaging_noise_crop_zero_based=crop, noise_readout_fov_phase_sign=sign)
+            noise_info["noise_amplitude_multiplier"] = float(scale)
+        noise = _readout_noise_for_mrd(noise, nx)
+    except ValueError as error:
+        noise = np.empty((0, nx), dtype=np.complex64)
+        noise_info = {"noise_omission_reason": str(error)}
     if _file_digest(path) != source_digest:
         raise ValueError("The source MAT changed while reading. Choose it again.")
     info = {
@@ -399,8 +519,7 @@ def read_rare(path):
         "stored_fov_shift_mm": shift.tolist(), "verified_fov_shift_mm": verified_shift, "dwell_us": dwell, "frequency_hz": round(carrier * 1e6),
         "tr_ms": repetition, "echo_spacing_ms": echo_spacing, "echo_train": int(etl),
         "noise_readouts": len(noise), "repeats_combined": int(scans),
-        "noise_source": ("ADC batch noise matched to the imaging crop" if poisson
-                         else "Exported cropped noise readouts") if len(noise) else None,
+        "noise_source": None,
         "trajectory": ("Saved Cartesian grid and explicit Poisson phase/partition mask" if poisson
                        else "Saved Cartesian grid and acquired partition count from reordered readouts"),
         "em_registration": "Not established",

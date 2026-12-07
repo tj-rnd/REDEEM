@@ -4,7 +4,7 @@ if "%~1"=="" (
     echo Usage: Make-Synthetic-Data.cmd ^<new output folder^>
     exit /b 2
 )
-set "APP_PY=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.0\venv\Scripts\python.exe"
+set "APP_PY=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.1\venv\Scripts\python.exe"
 if not exist "%APP_PY%" (
     echo Run Setup-REDEEM-Desktop.cmd --qa first.
     exit /b 1

@@ -45,10 +45,12 @@ Click **Getting started** above the Viewer to open the [getting-started guide](I
 
 From the repository root, run `Setup-REDEEM-Desktop.cmd`, then open
 `Open REDEEM Desktop.cmd`. The setup uses a managed Python 3.12.16 environment
-in `%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.0`. Use the separate
+in `%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.1`. Use the separate
 `Open REDEEM Prepare Data.cmd` launcher for data preparation.
 
 Install optional BM4D with `Setup-REDEEM-Desktop.cmd --with-bm4d` if its
 [third-party terms](../THIRD-PARTY.md) apply to your use. For local offscreen
 tests, run `Setup-REDEEM-Desktop.cmd --qa`. See the [root guide](../README.md)
 to generate synthetic input for the workflow check.
+
+If you plan to use SNRAware on Tyger, follow the [fresh-install Tyger connection steps](RESOURCES.md#connect-to-tyger-on-a-fresh-windows-installation).

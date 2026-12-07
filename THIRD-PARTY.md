@@ -1,6 +1,6 @@
 # Third-party dependencies
 
-The Windows setup downloads the pinned Astral uv ZIP, Astral's CPython 3.12.16 distribution and the official PyPI wheels listed in the Windows requirements files. The source ZIP contains REDEEM source and generated fixtures. Upstream code and binary notices travel with the respective downloads. Check the exact native component terms before proposing any frozen executable or mirror.
+The Windows setup downloads the pinned Astral uv ZIP, Astral's CPython 3.12.16 distribution and the official PyPI wheels listed in the Windows requirements files. The source ZIP contains REDEEM source and synthetic fixture generators. Upstream code and binary notices travel with the respective downloads. Check the exact native component terms before proposing any frozen executable or mirror.
 
 | Component | Upstream terms and notices |
 | --- | --- |

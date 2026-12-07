@@ -1,4 +1,4 @@
-# REDEEM 1.0.0
+# REDEEM 1.0.1
 
 REDEEM provides MRI reconstruction, denoising and electromagnetic field
 correction for supported single-coil Cartesian acquisitions. Choose the
@@ -19,13 +19,12 @@ the denoised image to EM. You can also send the RE image directly to EM.
 
 For optional local BM4D, read the [third-party terms](THIRD-PARTY.md) and run
 `Setup-REDEEM-Desktop.cmd --with-bm4d`. BART and SNRAware use configured
-[compute resources](Desktop/RESOURCES.md). The source archive includes generated
-fixtures for local evaluation. In a source checkout, use
+[compute resources](Desktop/RESOURCES.md). Generate synthetic fixtures locally with
 `QA\Make-Synthetic-Data.cmd Synthetic-test` after running the setup with `--qa`.
 For offscreen tests and a synthetic smoke check, run `QA\Run-Desktop-Tests.cmd`.
 
 To remove Desktop, close it and delete the extracted source folder and
-`%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.0`. Keep any working results or
+`%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.1`. Keep any working results or
 sessions you stored in a folder before deleting it.
 
 ## REDEEM-CORE Python library

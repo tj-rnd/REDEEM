@@ -308,6 +308,85 @@ def test_spds_rejects_wrong_inputs_before_offering_save(tmp_path, monkeypatch, w
         panel.close()
 
 
+
+@pytest.mark.parametrize("damage", ["absent", "wrong_count", "nonfinite", "wrong_width", "overflow"])
+def test_stir_conversion_keeps_imaging_without_compatible_noise(tmp_path, damage):
+    source = tmp_path / "acquisition.mat"
+    data, mask = save_source(source)
+    fields = {name: value for name, value in loadmat(source).items() if not name.startswith("__")}
+    if damage == "absent":
+        del fields["nNoise"]
+        del fields["data_noise"]
+    elif damage == "wrong_count":
+        fields["nNoise"] = 4
+    elif damage == "nonfinite":
+        fields["data_noise"][0, 0] = np.nan + 1j
+    elif damage == "wrong_width":
+        fields["data_noise"] = fields["data_noise"][:, :-1]
+    else:
+        fields["data_noise"][0, 0] = 1e40 + 1j
+    savemat(source, fields)
+    output = tmp_path / "converted"
+
+    info = convert_marge(source, output, "stir")
+    assert info["noise_readouts"] == 0
+    assert info["noise_source"] is None
+    if damage == "absent":
+        assert "noise_omission_reason" not in info
+    else:
+        assert info["noise_omission_reason"]
+        receipt = json.loads((output / "conversion.json").read_text(encoding="utf-8"))
+        assert receipt["noise_omission_reason"] == info["noise_omission_reason"]
+    assert info["complex_fft_relative_l2"] < 1e-6
+    scan = output / "scan.h5"
+    readback = open_mrd1(scan).source
+    np.testing.assert_array_equal(readback.measured_mask, mask)
+    np.testing.assert_array_equal(readback.data, data.astype(np.complex64))
+    with pytest.raises(ValueError, match="Expected noise-flagged and imaging readouts"):
+        read_noise_mrd(scan)
+
+
+
+def test_prepare_data_opens_scan_and_surfaces_noise_omission(tmp_path, monkeypatch):
+    source = tmp_path / "acquisition.mat"
+    save_source(source)
+    fields = {name: value for name, value in loadmat(source).items() if not name.startswith("__")}
+    fields["data_noise"] = fields["data_noise"][:, :-1]
+    savemat(source, fields)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(args[-1]))
+    qt = QApplication.instance() or QApplication([])
+    panel = app.FrontPanel(tmp_path / "cache")
+    panel.show()
+    try:
+        window = panel.open_prepare_data("acquisition")
+        window.choose.click()
+        wait_for(qt, window)
+        assert window.convert.isEnabled()
+        window.convert.click()
+        wait_for(qt, window)
+        end = monotonic() + 8
+        while panel.future is not None and monotonic() < end:
+            qt.processEvents()
+            sleep(.01)
+        assert panel.future is None
+        qt.processEvents()
+
+        scan = tmp_path / source.stem / "scan.h5"
+        assert panel.workspace.path == scan
+        assert panel.prepare_data_window is None
+        assert "opened without measured noise" in panel.status.text().lower()
+        reason = json.loads(scan.with_name("conversion.json").read_text(encoding="utf-8"))["noise_omission_reason"]
+        params = panel.workspace.source.metadata["mrd_header"].user_parameters
+        header = next(json.loads(p.value) for p in params.user_parameter_string if p.name == "REDEEM_STIRLLR_source")
+        assert header["noise_omission_reason"] == reason
+        assert reason in panel.status.toolTip()
+    finally:
+        panel.allow_close = True
+        panel.close()
+
+
 def test_wrong_fov_shift_fails_without_publishing_an_output(tmp_path):
     source = tmp_path / "wrong.mat"
     save_source(source, wrong_shift=True)

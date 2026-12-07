@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "PILOT_HOME=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.0"
+set "PILOT_HOME=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.1"
 set "APP_PY=%PILOT_HOME%\venv\Scripts\python.exe"
 if not exist "%PILOT_HOME%\venv\REDEEM-pilot-ready" (
     echo Run Setup-REDEEM-Desktop.cmd --qa first.

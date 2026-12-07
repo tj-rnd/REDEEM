@@ -492,6 +492,8 @@ class PrepareData(QWidget):
         message = f"Saved scan.h5 and conversion.json in {folder}\n{rows:,} acquired readouts verified."
         if record["noise_readouts"]:
             message += f" {record['noise_readouts']} noise readouts embedded."
+        if reason := record.get("noise_omission_reason"):
+            message += f"\nNoise measurements omitted. {reason}"
         self.info.setText(message)
         self.acquisition_saved.emit(self.converted_scan)
 

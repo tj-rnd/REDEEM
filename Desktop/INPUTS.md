@@ -17,6 +17,7 @@ Double-click an image in the Viewer to open a numbered grid of all its slices. I
 ## Guide pages
 
 - [Compute resources](RESOURCES.md)
+- [Connect to SNRAware on Tyger](RESOURCES.md#connect-to-tyger-on-a-fresh-windows-installation)
 - [Prepare scanner data](PREPARE_DATA.md)
 - [Prepare an EM setup](EM.md)
 - [Registered B0 map and acquisition details](EM_SETUP_FORMAT.md)

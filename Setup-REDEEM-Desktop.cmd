@@ -26,7 +26,7 @@ shift
 goto options
 
 :files
-set "PILOT_HOME=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.0"
+set "PILOT_HOME=%LOCALAPPDATA%\REDEEM\desktop-pilot\v1.0.1"
 set "PILOT_UV=%PILOT_HOME%\tools\uv.exe"
 set "PILOT_ENV=%PILOT_HOME%\venv"
 set "PILOT_PY=%PILOT_ENV%\Scripts\python.exe"
@@ -93,7 +93,7 @@ if defined ADD_QA (
 )
 "%PILOT_UV%" --no-config pip check --python "%PILOT_PY%"
 if errorlevel 1 goto failed
-> "%PILOT_ENV%\REDEEM-pilot-ready" echo DEV-20261203-003 v1.0.0
+> "%PILOT_ENV%\REDEEM-pilot-ready" echo DEV-20261207-003 v1.0.1
 if errorlevel 1 goto failed
 echo Setup complete. Open REDEEM Desktop.cmd from the extracted preview folder.
 exit /b 0

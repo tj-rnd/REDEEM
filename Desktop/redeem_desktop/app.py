@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 from pathlib import Path
 from queue import SimpleQueue
 import shutil
@@ -782,7 +783,7 @@ class FrontPanel(QMainWindow):
             "<p>REDEEM was conceived and created by <b>Joseba Alonso</b> and <b>Teresa Guallart-Naval</b>.</p>"
             '<p>For queries, contact <a href="mailto:joseba.alonso@i3m.upv.es">'
             'joseba.alonso@i3m.upv.es</a>.</p>'
-            "<p>REDEEM 1.0.0 source is available under the MIT License.</p>",
+            "<p>REDEEM 1.0.1 source is available under the MIT License.</p>",
         )
 
     def open_input_guide(self):
@@ -1024,6 +1025,7 @@ class FrontPanel(QMainWindow):
         return view.retained.pixels if view.retained is not None else self.volume(view.object_name)
 
     def _submit(self, message, task, done, *, reconstructing=False, denoising=False, correcting=False):
+        self.status.setToolTip("")
         self.status.setText(message)
         self.done = done
         self.reconstructing = reconstructing
@@ -1087,10 +1089,30 @@ class FrontPanel(QMainWindow):
             self.input_folder = workspace.path.parent
             self.pin("K-space")
             self.dirty = True
-            self.status.setText("Acquisition opened")
+            self._show_acquisition_opened(workspace)
             self._refresh()
         else:
             self._confirm(lambda: self._activate_input(workspace))
+
+    def _show_acquisition_opened(self, workspace):
+        reason = None
+        header = workspace.source.metadata.get("mrd_header")
+        params = getattr(header, "user_parameters", None)
+        for parameter in getattr(params, "user_parameter_string", ()) or ():
+            if parameter.name in ("REDEEM_STIRLLR_source", "REDEEM_MaRGE_source"):
+                try:
+                    record = json.loads(parameter.value)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(record, dict):
+                    reason = record.get("noise_omission_reason")
+                break
+        if isinstance(reason, str) and reason:
+            self.status.setText("Acquisition opened without measured noise")
+            self.status.setToolTip(reason)
+        else:
+            self.status.setText("Acquisition opened")
+            self.status.setToolTip("")
 
     def _reconstruction_settings_for(self, workspace):
         if self.settings and self.settings.method != "fft" and has_nonstandard_mrd2_lattice(workspace.source):
@@ -1102,7 +1124,7 @@ class FrontPanel(QMainWindow):
         middle = workspace.source.data.shape[0] // 2
         self._restore(configure(workspace, self._reconstruction_settings_for(workspace)),
                       (View("K-space", middle),), dirty=True)
-        self.status.setText("Acquisition opened")
+        self._show_acquisition_opened(workspace)
 
     def _restore(self, workspace, views, de_source=None, de_settings=None, de_output=None, em=None,
                  orientation=None, *, dirty=False):

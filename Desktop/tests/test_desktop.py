@@ -39,7 +39,7 @@ def test_about_presents_authors_contact_and_release_license(tmp_path, monkeypatc
         assert "Joseba Alonso" in text
         assert "Teresa Guallart-Naval" in text
         assert 'href="mailto:joseba.alonso@i3m.upv.es"' in text
-        assert "REDEEM 1.0.0 source is available under the MIT License" in text
+        assert "REDEEM 1.0.1 source is available under the MIT License" in text
     finally:
         panel.allow_close = True
         panel.close()

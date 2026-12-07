@@ -93,7 +93,7 @@ def test_poisson_conversion_preserves_mask_noise_and_geometry(tmp_path, sequence
 @pytest.mark.parametrize(("damage", "reason"), [
     ("mask", "zero-filled Poisson export"),
     ("sweepOrder", "sweep order does not match"),
-    ("data_noise", "noise windows cannot be matched"),
+    ("data_full", "do not reproduce the saved average readouts"),
 ])
 def test_poisson_conversion_rejects_mismatched_metadata(tmp_path, damage, reason):
     fields, _ = poisson_export()
@@ -102,10 +102,40 @@ def test_poisson_conversion_rejects_mismatched_metadata(tmp_path, damage, reason
     elif damage == "sweepOrder":
         fields["sweepOrder"][0] = 0
     else:
-        fields["data_noise"][0, 0] += 1
+        fields["data_full"][2, 4, 0] += 1
     source = tmp_path / "acquisition.mat"
     savemat(source, fields)
     output = tmp_path / "converted"
     with pytest.raises(ValueError, match=reason):
         convert_marge(source, output, "rare")
     assert not output.exists()
+
+
+
+@pytest.mark.parametrize("damage", ["saved_noise", "adc_noise", "wrong_noise_count", "missing_noise_count"])
+def test_poisson_conversion_omits_incompatible_noise_after_imaging_replay(tmp_path, damage):
+    fields, _ = poisson_export()
+    if damage == "saved_noise":
+        fields["data_noise"][0, 0] += 1
+    elif damage == "adc_noise":
+        fields["data_decimated"][0] = np.nan + 1j
+    elif damage == "wrong_noise_count":
+        fields["nNoise"] += 1
+    else:
+        del fields["nNoise"]
+    source = tmp_path / "acquisition.mat"
+    savemat(source, fields)
+    output = tmp_path / "converted"
+
+    kind, _ = inspect_mat(source)
+    assert kind == "rare"
+    info = convert_marge(source, output, kind)
+    assert info["noise_readouts"] == 0
+    assert info["noise_source"] is None and info["noise_omission_reason"]
+    assert info["complex_fft_relative_l2"] < 1e-6
+    scan = output / "scan.h5"
+    readback = open_mrd1(scan).source
+    np.testing.assert_array_equal(readback.measured_mask, fields["mask"])
+    np.testing.assert_array_equal(readback.data, fields["kSpace3D"].astype(np.complex64))
+    with pytest.raises(ValueError, match="Expected noise-flagged and imaging readouts"):
+        read_noise_mrd(scan)

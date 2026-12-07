@@ -17,9 +17,49 @@ When DE has no configured SNRAware tool, its setup shortcut opens the same Compu
 Choose **I don’t have a profile** in the connection window for these options.
 
 - **SNRAware is already set up on an SSH computer.** Choose **Compute resources → Connect SNRAware → Find SNRAware on an SSH computer** and select the computer. You can also use **Add tool → SNRAware** on a saved SSH computer. [Use an SSH installation already in place](#use-an-ssh-installation-already-in-place)
-- **You have an existing Tyger service.** In **Compute resources**, add or select the service, then use **Add tool** to enter its deployment settings. Choose **Check access** after saving.
+- **You have an existing Tyger service.** Use the [fresh-install Tyger steps](#connect-to-tyger-on-a-fresh-windows-installation) with its URL and deployment settings.
 - **SNRAware is installed only on this computer, or you want to install it yourself.** Microsoft’s instructions describe standalone inference. REDEEM Desktop connects to SNRAware over SSH or Tyger. A local SNRAware installation runs separately from Desktop. [Microsoft’s SNRAware setup instructions](https://microsoft.github.io/SNRAware/#get-started)
 - **You want to denoise in Desktop now.** Choose **BM4D** in **DE → Method & params**. It runs locally and needs no compute resource setup.
+
+### Connect to Tyger on a fresh Windows installation
+
+Tyger runs SNRAware on a remote service. On your computer, the Tyger command-line tool signs you in. In REDEEM, a **Sign-in** entry such as `tyger-tep-session` is a local reference to a Tyger service. Desktop creates a sign-in entry when you save a Tyger tool. The CLI keeps your credentials in its own local cache. REDEEM uses the current CLI sign-in and checks that it matches the tool’s service URL. If you switch services, sign in to the new service before checking or running its tool.
+
+1. Get the service’s HTTPS URL and confirm that the account you will use has permission to run jobs there. If someone already runs SNRAware on that service, ask for their REDEEM site profile or the deployment values listed below. A site profile is a separate `.json` file that you or the person running the deployment can create from the [example below](#site-profile-format).
+2. Download the Windows Tyger CLI archive, extract `tyger.exe`, and add its folder to your Windows user `PATH`. Open a new PowerShell and run `tyger --version`. Restart REDEEM if it was open when you changed `PATH`. [Official Tyger CLI releases](https://github.com/microsoft/tyger/releases)
+3. If you have the profile, open **Compute resources → Connect SNRAware… → Import REDEEM site profile…**. Select the JSON, confirm the destination, click **Sign in**, and complete the browser sign-in. Back in REDEEM, choose **Save and check access**. If the CLI is already signed in to the same service, you can go straight to **Save and check access**.
+4. If you have the service and deployment values but no profile, sign in from PowerShell using the commands below. In **Compute resources → Add resource**, choose **Tyger service**, give it a name, enter the same **Service URL**, and save. Select the resource and choose **Add tool**. Fill in the deployment fields, choose **Use Tyger CLI sign-in** and save. Select the saved tool and click **Check access**.
+5. In **DE → Method & params**, choose **SNRAware**, select the new tool under **Compute**, and click **Apply**. Open a small test image you are allowed to send to that service, then click **DE** to run.
+
+Replace the example URL with your own service URL when signing in from PowerShell.
+
+```powershell
+$tygerServiceUrl = 'https://tyger.example.org'
+tyger login $tygerServiceUrl
+tyger login status
+```
+
+If **Check access** reports a service mismatch, compare the URL shown by `tyger login status` with the saved **Service URL**, sign in to that URL and check again. A successful check confirms that the CLI can reach that service with your credentials. The first DE run checks that Tyger can start the configured container on a GPU and that the worker can load the configured model. [Official Tyger sign-in guide](https://microsoft.github.io/tyger/guides/login.html)
+
+#### Values for manual setup
+
+| Field in REDEEM | Where to get the value |
+| --- | --- |
+| **Service URL** | The HTTPS address used to sign into the Tyger deployment. For an Azure service you operate, use the deployed `api.domainName` with `https://`. |
+| **Executable or launcher** | Keep the default `tyger` if `tyger --version` works in PowerShell. This is the CLI on your Windows computer. |
+| **Container image / digest** | Copy the registry image reference from the working Tyger job definition or from your container deployment. The Tyger compute environment needs permission to pull it. |
+| **Model path inside container** | The checkpoint’s absolute path as seen by Python in the running container. |
+| **Model SHA-256 (64 hex)** | The SHA-256 of that exact checkpoint. A deployment owner can provide it or compute it from the checkpoint with `sha256sum` on Linux or `Get-FileHash -Algorithm SHA256` on Windows. Enter the 64 hexadecimal characters in lowercase. |
+| **Python path inside container** | The absolute path to the Python interpreter in the image that can import the worker’s dependencies. |
+| **Node pool (optional)** | Under **Show advanced settings**, enter the GPU pool name if your service requires a particular pool. Otherwise leave it blank. |
+
+Keep credentials in Tyger’s sign-in mechanism. The REDEEM JSON contains the endpoint and tool settings. A Tyger job YAML can document the deployed image and its run settings, and a Tyger installation YAML configures the service itself. Use **Import REDEEM site profile…** with the JSON schema below.
+
+### If you do not have a Tyger service yet
+
+To operate your own Tyger service for Desktop, start with Microsoft’s Azure installation guide. You need an Azure subscription, permissions to set up access in Microsoft Entra ID, and a Tyger deployment with GPU compute. Give your account permission to run jobs. Then publish or obtain a CUDA-capable container that the service can pull. The current REDEEM Tyger worker uses NumPy, PyTorch with CUDA, Tinker’s denoising API and a compatible TorchScript checkpoint. When the deployment is ready, use its HTTPS URL and container values in the connection steps above. [Microsoft’s Azure Tyger installation guide](https://microsoft.github.io/tyger/introduction/installation/cloud-installation.html)
+
+If you have a GPU workstation and want to set up the public SNRAware package yourself, use Microsoft’s SNRAware instructions, then connect to that workstation from Desktop using SSH. This path uses the public SNRAware installation. For denoising entirely within Desktop on your computer, choose **BM4D**. [Microsoft’s SNRAware setup instructions](https://microsoft.github.io/SNRAware/#get-started)
 
 ### Use an SSH installation already in place
 
@@ -43,7 +83,7 @@ The catalogue and check records stay with the local REDEEM installation. The des
 
 Anyone who manages or knows the deployment can prepare one JSON file per SNRAware deployment or model. The filename can vary. The file supplies the deployment and model settings. Users select their sign-in on their own computer.
 
-Example Tyger profile. Replace the sample service, image, model checksum and container paths with the site's values.
+Save this example as `snraware-tyger.json` in UTF-8. Replace the sample name, service URL, image, model checksum and container paths with your deployment’s values.
 
 ```json
 {
